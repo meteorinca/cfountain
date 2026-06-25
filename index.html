@@ -187,54 +187,126 @@
             const sctx = spriteCanvas.getContext('2d');
 
             function drawCursorSprite(size, ctxTarget) {
-                const s = size;
-                ctxTarget.clearRect(0, 0, s, s);
-                const scale = s / 32;
+    const s = size;
+    ctxTarget.clearRect(0, 0, s, s);
 
-                // Shadow
-                ctxTarget.save();
-                ctxTarget.shadowColor = 'rgba(0,0,0,0.35)';
-                ctxTarget.shadowBlur = 3 * scale;
-                ctxTarget.shadowOffsetX = 1.5 * scale;
-                ctxTarget.shadowOffsetY = 2 * scale;
+    const scale = s / 32;
 
-                // Main arrow body
-                ctxTarget.beginPath();
-                ctxTarget.moveTo(3 * scale, 3 * scale); // tip
-                ctxTarget.lineTo(21 * scale, 11 * scale); // upper edge
-                ctxTarget.lineTo(16 * scale, 13 * scale); // inner notch top
-                ctxTarget.lineTo(25 * scale, 26 * scale); // tail point
-                ctxTarget.lineTo(11 * scale, 17 * scale); // lower tail edge
-                ctxTarget.lineTo(13 * scale, 14 * scale); // inner notch bottom
-                ctxTarget.closePath();
+    ctxTarget.save();
+    ctxTarget.scale(scale, scale);
 
-                // Gradient fill for a modern look
-                const grad = ctxTarget.createLinearGradient(2 * scale, 2 * scale, 24 * scale, 26 * scale);
-                grad.addColorStop(0, '#3a3a3a');
-                grad.addColorStop(0.5, '#1e1e1e');
-                grad.addColorStop(1, '#0d0d0d');
-                ctxTarget.fillStyle = grad;
-                ctxTarget.fill();
+    function roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+    }
 
-                // White outline
-                ctxTarget.strokeStyle = '#ffffff';
-                ctxTarget.lineWidth = 1.6 * scale;
-                ctxTarget.lineJoin = 'round';
-                ctxTarget.stroke();
+    // Soft webpage glow
+    ctx.shadowColor = 'rgba(255, 220, 0, 0.9)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
 
-                // Subtle inner highlight
-                ctxTarget.beginPath();
-                ctxTarget.moveTo(5 * scale, 4.5 * scale);
-                ctxTarget.lineTo(18 * scale, 11 * scale);
-                ctxTarget.lineTo(15 * scale, 12.5 * scale);
-                ctxTarget.lineTo(6.5 * scale, 5.5 * scale);
-                ctxTarget.closePath();
-                ctxTarget.fillStyle = 'rgba(255,255,255,0.15)';
-                ctxTarget.fill();
+    // Body
+    roundRect(ctxTarget, 10, 11, 16, 10, 3);
+    ctxTarget.fillStyle = '#ffd51c';
+    ctxTarget.fill();
+    ctxTarget.lineWidth = 1.2;
+    ctxTarget.strokeStyle = '#fff6a8';
+    ctxTarget.stroke();
 
-                ctxTarget.restore();
-            }
-            drawCursorSprite(CURSOR_SIZE, sctx);
+    // Head / face shell
+    roundRect(ctxTarget, 5, 9, 14, 12, 3);
+    ctxTarget.fillStyle = '#ffd51c';
+    ctxTarget.fill();
+    ctxTarget.strokeStyle = '#ffffff';
+    ctxTarget.stroke();
+
+    // Stop glow for details
+    ctxTarget.shadowBlur = 0;
+
+    // Face screen
+    roundRect(ctxTarget, 7, 11, 10, 7, 1.5);
+    ctxTarget.fillStyle = '#151515';
+    ctxTarget.fill();
+
+    // Eyes
+    ctxTarget.beginPath();
+    ctxTarget.arc(10, 14.5, 1, 0, Math.PI * 2);
+    ctxTarget.arc(14, 14.5, 1, 0, Math.PI * 2);
+    ctxTarget.fillStyle = '#8eeeff';
+    ctxTarget.fill();
+
+    // Tiny camera dot
+    ctxTarget.beginPath();
+    ctxTarget.arc(12, 9.7, 0.7, 0, Math.PI * 2);
+    ctxTarget.fillStyle = '#111';
+    ctxTarget.fill();
+
+    // Legs
+    ctxTarget.lineWidth = 3.2;
+    ctxTarget.lineCap = 'round';
+    ctxTarget.strokeStyle = '#f5bf00';
+
+    ctxTarget.beginPath();
+    ctxTarget.moveTo(8, 20);
+    ctxTarget.lineTo(7, 27);
+
+    ctxTarget.moveTo(15, 21);
+    ctxTarget.lineTo(15, 28);
+
+    ctxTarget.moveTo(22, 20);
+    ctxTarget.lineTo(23, 27);
+
+    ctxTarget.moveTo(26, 19);
+    ctxTarget.lineTo(28, 25);
+    ctxTarget.stroke();
+
+    // Feet
+    ctxTarget.lineWidth = 3.5;
+    ctxTarget.strokeStyle = '#111';
+
+    ctxTarget.beginPath();
+    ctxTarget.moveTo(6.5, 27);
+    ctxTarget.lineTo(8.5, 27);
+
+    ctxTarget.moveTo(14, 28);
+    ctxTarget.lineTo(16, 28);
+
+    ctxTarget.moveTo(22, 27);
+    ctxTarget.lineTo(24, 27);
+
+    ctxTarget.moveTo(27, 25);
+    ctxTarget.lineTo(29, 25);
+    ctxTarget.stroke();
+
+    // Simple side hinge circles
+    ctxTarget.beginPath();
+    ctxTarget.arc(19, 20, 1, 0, Math.PI * 2);
+    ctxTarget.arc(25, 19, 1, 0, Math.PI * 2);
+    ctxTarget.fillStyle = '#d99f00';
+    ctxTarget.fill();
+
+    // Top highlight
+    ctxTarget.beginPath();
+    ctxTarget.moveTo(11, 12);
+    ctxTarget.lineTo(24, 12);
+    ctxTarget.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctxTarget.lineWidth = 1;
+    ctxTarget.stroke();
+
+    ctxTarget.restore();
+}
+
+drawCursorSprite(CURSOR_SIZE, sctx);
 
             // --- Particle system ---
             const particles = [];
