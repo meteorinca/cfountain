@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cursor Spigot 💧</title>
+    <style>
+        :root {
+            --cursor-size: 32px;
+            /* 👈 CHANGE THIS to match your PNG dimensions */
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            width: 100vw;
+            height: 100vh;
+            height: 100dvh;
+            overflow: hidden;
+            background: #1a1a2e;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            cursor: none;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            user-select: none;
+            touch-action: manipulation;
+            position: fixed;
+        }
+
+        canvas {
+            display: block;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        /* Invisible interaction layer to capture events */
+        .interaction-layer {
+            position: fixed;
+            inset: 0;
+            z-index: 20;
+            cursor: none;
+        }
+
+        /* Hint overlay */
+        .hint {
+            position: fixed;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 30;
+            pointer-events: none;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 15px;
+            font-weight: 500;
+            letter-spacing: 0.4px;
+            text-align: center;
+            transition: opacity 0.6s ease;
+            text-shadow: 0 0 20px rgba(255, 255, 255, 0.3);
+        }
+        .hint.fading {
+            opacity: 0.25;
+        }
+        .hint .icon {
+            display: inline-block;
+            animation: bounceHint 0.7s ease-in-out infinite;
+        }
+        @keyframes bounceHint {
+            0%,
+            100% {
+                transform: translateY(0);
+            }
+            40% {
+                transform: translateY(-8px);
+            }
+            60% {
+                transform: translateY(-2px);
+            }
+        }
+
+        /* Ripple effect element */
+        .ripple {
+            position: fixed;
+            border-radius: 50%;
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            animation: rippleOut 0.7s ease-out forwards;
+            pointer-events: none;
+            z-index: 5;
+        }
+        @keyframes rippleOut {
+            0% {
+                width: 10px;
+                height: 10px;
+                opacity: 0.9;
+                transform: translate(-50%, -50%) scale(0);
+            }
+            100% {
+                width: 120px;
+                height: 120px;
+                opacity: 0;
+                transform: translate(-50%, -50%) scale(1);
+            }
+        }
+
+        /* Particle counter */
+        .counter {
+            position: fixed;
+            top: 20px;
+            right: 24px;
+            z-index: 30;
+            pointer-events: none;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 12px;
+            font-weight: 500;
+            letter-spacing: 0.5px;
+            font-variant-numeric: tabular-nums;
+            font-family: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
+            transition: color 0.3s;
+        }
+        .counter.active {
+            color: rgba(255, 180, 100, 0.9);
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="c"></canvas>
+    <div class="interaction-layer" id="interactionLayer"></div>
+    <div class="hint" id="hint">
+        <span class="icon">🖱️</span> Hold click or touch to open the <strong>cursor spigot</strong>
+    </div>
+    <div class="counter" id="counter">cursors: 0</div>
+
+    <script>
+        (function() {
+            // ═══════════════════════════════════════════
+            // CONFIGURATION — tweak these freely
+            // ═══════════════════════════════════════════
+            const CURSOR_SIZE = 32; // px — set this to your PNG's dimensions
+            const PARTICLE_SCALE = 0.7; // particles are slightly smaller than the main cursor
+            const GRAVITY = 980; // px/s² — feels nicely weighted
+            const GROUND_BOUNCE = 0.35; // energy retained on ground bounce
+            const WALL_BOUNCE = 0.5; // energy retained on wall bounce
+            const FRICTION = 0.92; // ground friction per frame (~60fps)
+            const AIR_FRICTION = 0.998; // slight air drag
+            const SPRAY_FORCE_MIN = 180; // min spray speed (px/s)
+            const SPRAY_FORCE_MAX = 520; // max spray speed (px/s)
+            const SPRAY_ANGLE_SPREAD = 0.9; // radians of spread (cone width)
+            const SPAWN_RATE_STEADY = 4; // particles per frame while spigot is open
+            const SPAWN_BURST = 18; // extra particles on initial click
+            const MAX_PARTICLES = 400; // hard cap for performance
+            const SETTLE_THRESHOLD = 30; // px/s — below this, particle "settles"
+            const SETTLE_FADE_TIME = 6.0; // seconds until settled particles fade out
+            const DRAIN_RATE = 8; // particles drained per second when over limit
+            // ═══════════════════════════════════════════
+
+            const canvas = document.getElementById('c');
+            const ctx = canvas.getContext('2d');
+            const interactionLayer = document.getElementById('interactionLayer');
+            const hintEl = document.getElementById('hint');
+            const counterEl = document.getElementById('counter');
+
+            let W, H, groundY;
+
+            // --- Resize ---
+            function resize() {
+                W = canvas.width = window.innerWidth;
+                H = canvas.height = window.innerHeight;
+                groundY = H - 8; // virtual ground line (8px above bottom)
+            }
+            resize();
+            window.addEventListener('resize', resize);
+            window.addEventListener('orientationchange', () => setTimeout(resize, 100));
+
+            // --- Cursor sprite (offscreen canvas) ---
+            const spriteCanvas = document.createElement('canvas');
+            spriteCanvas.width = CURSOR_SIZE;
+            spriteCanvas.height = CURSOR_SIZE;
+            const sctx = spriteCanvas.getContext('2d');
+
+            function drawCursorSprite(size, ctxTarget) {
+                const s = size;
+                ctxTarget.clearRect(0, 0, s, s);
+                const scale = s / 32;
+
+                // Shadow
+                ctxTarget.save();
+                ctxTarget.shadowColor = 'rgba(0,0,0,0.35)';
+                ctxTarget.shadowBlur = 3 * scale;
+                ctxTarget.shadowOffsetX = 1.5 * scale;
+                ctxTarget.shadowOffsetY = 2 * scale;
+
+                // Main arrow body
+                ctxTarget.beginPath();
+                ctxTarget.moveTo(3 * scale, 3 * scale); // tip
+                ctxTarget.lineTo(21 * scale, 11 * scale); // upper edge
+                ctxTarget.lineTo(16 * scale, 13 * scale); // inner notch top
+                ctxTarget.lineTo(25 * scale, 26 * scale); // tail point
+                ctxTarget.lineTo(11 * scale, 17 * scale); // lower tail edge
+                ctxTarget.lineTo(13 * scale, 14 * scale); // inner notch bottom
+                ctxTarget.closePath();
+
+                // Gradient fill for a modern look
+                const grad = ctxTarget.createLinearGradient(2 * scale, 2 * scale, 24 * scale, 26 * scale);
+                grad.addColorStop(0, '#3a3a3a');
+                grad.addColorStop(0.5, '#1e1e1e');
+                grad.addColorStop(1, '#0d0d0d');
+                ctxTarget.fillStyle = grad;
+                ctxTarget.fill();
+
+                // White outline
+                ctxTarget.strokeStyle = '#ffffff';
+                ctxTarget.lineWidth = 1.6 * scale;
+                ctxTarget.lineJoin = 'round';
+                ctxTarget.stroke();
+
+                // Subtle inner highlight
+                ctxTarget.beginPath();
+                ctxTarget.moveTo(5 * scale, 4.5 * scale);
+                ctxTarget.lineTo(18 * scale, 11 * scale);
+                ctxTarget.lineTo(15 * scale, 12.5 * scale);
+                ctxTarget.lineTo(6.5 * scale, 5.5 * scale);
+                ctxTarget.closePath();
+                ctxTarget.fillStyle = 'rgba(255,255,255,0.15)';
+                ctxTarget.fill();
+
+                ctxTarget.restore();
+            }
+            drawCursorSprite(CURSOR_SIZE, sctx);
+
+            // --- Particle system ---
+            const particles = [];
+            let spigotOn = false;
+            let mouseX = W / 2;
+            let mouseY = H / 2;
+            let mouseOnScreen = false;
+            let frameCount = 0;
+            let settledCount = 0;
+
+            function createParticle(x, y, vx, vy, scaleOverride) {
+                return {
+                    x: x,
+                    y: y,
+                    vx: vx,
+                    vy: vy,
+                    rotation: Math.random() * Math.PI * 2,
+                    angularVel: (Math.random() - 0.5) * 12, // rad/s
+                    scale: scaleOverride || (PARTICLE_SCALE + Math.random() * 0.15),
+                    settled: false,
+                    settledTimer: 0,
+                    age: 0,
+                    opacity: 1,
+                    // Subtle color tint for variety
+                    tintHue: 30 + Math.random() * 25, // warm range
+                    tintSat: Math.random() * 15,
+                };
+            }
+
+            function sprayBurst(count) {
+                for (let i = 0; i < count; i++) {
+                    if (particles.length >= MAX_PARTICLES) break;
+                    const angle = (Math.random() - 0.5) * SPRAY_ANGLE_SPREAD * 2;
+                    const baseAngle = -Math.PI / 2; // spray upward-ish by default
+                    const spreadAngle = baseAngle + angle + (Math.random() - 0.5) * 0.6;
+                    const speed = SPRAY_FORCE_MIN + Math.random() * (SPRAY_FORCE_MAX - SPRAY_FORCE_MIN);
+                    const vx = Math.cos(spreadAngle) * speed;
+                    const vy = Math.sin(spreadAngle) * speed;
+                    particles.push(createParticle(mouseX, mouseY, vx, vy));
+                }
+            }
+
+            function spraySteady() {
+                const count = SPAWN_RATE_STEADY + Math.floor(Math.random() * 3);
+                for (let i = 0; i < count; i++) {
+                    if (particles.length >= MAX_PARTICLES) break;
+                    // Spray in a fan, mostly upward/sideways for fountain effect
+                    const angle = (Math.random() - 0.5) * SPRAY_ANGLE_SPREAD * 2;
+                    const baseAngle = -Math.PI / 2 + (Math.random() - 0.5) * 0.8;
+                    const spreadAngle = baseAngle + angle;
+                    const speed = SPRAY_FORCE_MIN * 0.7 + Math.random() * (SPRAY_FORCE_MAX - SPRAY_FORCE_MIN *
+                        0.7);
+                    const vx = Math.cos(spreadAngle) * speed;
+                    const vy = Math.sin(spreadAngle) * speed;
+                    particles.push(createParticle(mouseX, mouseY, vx, vy));
+                }
+            }
+
+            function createRipple(x, y) {
+                const ripple = document.createElement('div');
+                ripple.className = 'ripple';
+                ripple.style.left = x + 'px';
+                ripple.style.top = y + 'px';
+                document.body.appendChild(ripple);
+                ripple.addEventListener('animationend', () => ripple.remove());
+            }
+
+            // --- Event handling ---
+            function getEventPos(e) {
+                if (e.touches && e.touches.length > 0) {
+                    return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+                }
+                if (e.changedTouches && e.changedTouches.length > 0) {
+                    return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+                }
+                return { x: e.clientX, y: e.clientY };
+            }
+
+            function onPointerDown(e) {
+                e.preventDefault();
+                const pos = getEventPos(e);
+                mouseX = pos.x;
+                mouseY = pos.y;
+                mouseOnScreen = true;
+                spigotOn = true;
+                // Big initial burst
+                sprayBurst(SPAWN_BURST);
+                createRipple(mouseX, mouseY);
+                // Hide hint quickly
+                hintEl.classList.add('fading');
+                counterEl.classList.add('active');
+            }
+
+            function onPointerMove(e) {
+                e.preventDefault();
+                const pos = getEventPos(e);
+                mouseX = pos.x;
+                mouseY = pos.y;
+                mouseOnScreen = true;
+            }
+
+            function onPointerUp(e) {
+                e.preventDefault();
+                spigotOn = false;
+                counterEl.classList.remove('active');
+                // Small finishing dribble
+                sprayBurst(4);
+            }
+
+            function onPointerLeave(e) {
+                mouseOnScreen = false;
+                spigotOn = false;
+                counterEl.classList.remove('active');
+            }
+
+            function onPointerEnter(e) {
+                mouseOnScreen = true;
+                const pos = getEventPos(e);
+                if (pos) {
+                    mouseX = pos.x;
+                    mouseY = pos.y;
+                }
+            }
+
+            // Use pointer events for unified mouse+touch
+            interactionLayer.addEventListener('pointerdown', onPointerDown);
+            interactionLayer.addEventListener('pointermove', onPointerMove);
+            interactionLayer.addEventListener('pointerup', onPointerUp);
+            interactionLayer.addEventListener('pointerleave', onPointerLeave);
+            interactionLayer.addEventListener('pointerenter', onPointerEnter);
+            interactionLayer.addEventListener('pointercancel', onPointerUp);
+
+            // Prevent scrolling on touch
+            interactionLayer.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+            interactionLayer.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+            // --- Physics update ---
+            function update(dt) {
+                // Clamp dt to avoid huge jumps
+                const clampedDt = Math.min(dt, 0.1);
+
+                // Spigot spawning
+                if (spigotOn && mouseOnScreen && particles.length < MAX_PARTICLES) {
+                    spraySteady();
+                }
+
+                // Update particles
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    const p = particles[i];
+                    p.age += clampedDt;
+
+                    if (p.settled) {
+                        p.settledTimer += clampedDt;
+                        // Fade out settled particles over time
+                        const fadeProgress = p.settledTimer / SETTLE_FADE_TIME;
+                        p.opacity = 1 - fadeProgress;
+                        // Slight sinking into the pile
+                        p.y += clampedDt * 4;
+                        p.rotation += p.angularVel * 0.1 * clampedDt;
+                        p.scale *= 0.9995; // very gradual shrink
+
+                        if (fadeProgress >= 1 || p.opacity <= 0.02) {
+                            particles.splice(i, 1);
+                            settledCount--;
+                            continue;
+                        }
+                        continue;
+                    }
+
+                    // Apply gravity
+                    p.vy += GRAVITY * clampedDt;
+
+                    // Air friction
+                    p.vx *= AIR_FRICTION;
+                    p.vy *= AIR_FRICTION;
+
+                    // Update position
+                    p.x += p.vx * clampedDt;
+                    p.y += p.vy * clampedDt;
+
+                    // Update rotation
+                    p.rotation += p.angularVel * clampedDt;
+
+                    // Ground collision
+                    const particleHalfSize = (CURSOR_SIZE * p.scale) / 2;
+                    const groundCollisionY = groundY - particleHalfSize;
+
+                    if (p.y >= groundCollisionY) {
+                        p.y = groundCollisionY;
+                        if (Math.abs(p.vy) > SETTLE_THRESHOLD) {
+                            // Bounce
+                            p.vy = -Math.abs(p.vy) * GROUND_BOUNCE;
+                            p.vx *= FRICTION;
+                            p.angularVel *= 0.6;
+                            // Tiny splash ripple occasionally
+                            if (Math.abs(p.vy) > 150 && Math.random() < 0.3) {
+                                createRipple(p.x, groundY);
+                            }
+                            // Add a little random horizontal kick on bounce for chaos
+                            p.vx += (Math.random() - 0.5) * 40;
+                        } else {
+                            // Settle
+                            p.settled = true;
+                            p.settledTimer = 0;
+                            p.vy = 0;
+                            p.vx *= 0.2;
+                            p.angularVel *= 0.1;
+                            settledCount++;
+                        }
+                    }
+
+                    // Wall collisions (left/right)
+                    if (p.x - particleHalfSize < 0) {
+                        p.x = particleHalfSize;
+                        p.vx = Math.abs(p.vx) * WALL_BOUNCE;
+                        p.angularVel += (Math.random() - 0.5) * 8;
+                    }
+                    if (p.x + particleHalfSize > W) {
+                        p.x = W - particleHalfSize;
+                        p.vx = -Math.abs(p.vx) * WALL_BOUNCE;
+                        p.angularVel += (Math.random() - 0.5) * 8;
+                    }
+
+                    // Ceiling bounce
+                    if (p.y - particleHalfSize < 0) {
+                        p.y = particleHalfSize;
+                        p.vy = Math.abs(p.vy) * WALL_BOUNCE * 0.7;
+                    }
+                }
+
+                // Drain excess particles (oldest settled first)
+                while (particles.length > MAX_PARTICLES) {
+                    // Find oldest settled particle
+                    let oldestIdx = -1;
+                    let oldestAge = -1;
+                    for (let i = 0; i < particles.length; i++) {
+                        if (particles[i].settled && particles[i].settledTimer > oldestAge) {
+                            oldestAge = particles[i].settledTimer;
+                            oldestIdx = i;
+                        }
+                    }
+                    if (oldestIdx >= 0) {
+                        particles.splice(oldestIdx, 1);
+                        settledCount--;
+                    } else {
+                        // No settled particles, remove oldest overall
+                        let minAge = Infinity;
+                        let minIdx = -1;
+                        for (let i = 0; i < particles.length; i++) {
+                            if (particles[i].age < minAge && !particles[i].settled) {
+                                minAge = particles[i].age;
+                                minIdx = i;
+                            }
+                        }
+                        if (minIdx >= 0) {
+                            particles.splice(minIdx, 1);
+                        } else {
+                            particles.pop(); // fallback
+                        }
+                    }
+                }
+            }
+
+            // --- Render ---
+            function drawMainCursor() {
+                if (!mouseOnScreen) return;
+                // Draw the main cursor at mouse position
+                ctx.save();
+                ctx.translate(mouseX, mouseY);
+                // Subtle glow when spigot is on
+                if (spigotOn) {
+                    ctx.shadowColor = 'rgba(255,200,140,0.7)';
+                    ctx.shadowBlur = 18;
+                } else {
+                    ctx.shadowColor = 'rgba(255,255,255,0.25)';
+                    ctx.shadowBlur = 6;
+                }
+                // Slight pulse when spraying
+                const pulse = spigotOn ? 1 + Math.sin(frameCount * 0.4) * 0.06 : 1;
+                const size = CURSOR_SIZE * pulse;
+                ctx.drawImage(spriteCanvas, -size / 2, -size / 2, size, size);
+                ctx.shadowBlur = 0;
+                ctx.restore();
+            }
+
+            function drawParticles() {
+                for (const p of particles) {
+                    ctx.save();
+                    ctx.globalAlpha = p.opacity;
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rotation);
+                    const size = CURSOR_SIZE * p.scale;
+
+                    // Subtle color tint for variety
+                    if (p.tintSat > 1 && !p.settled) {
+                        // Apply a very subtle hue shift via a colored overlay
+                        // For performance, we mostly skip this on settled particles
+                        ctx.globalCompositeOperation = 'source-over';
+                    }
+
+                    ctx.drawImage(spriteCanvas, -size / 2, -size / 2, size, size);
+
+                    // Tiny highlight on faster-moving particles
+                    if (!p.settled && (Math.abs(p.vx) + Math.abs(p.vy)) > 300) {
+                        ctx.globalCompositeOperation = 'lighter';
+                        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+                        ctx.beginPath();
+                        ctx.arc(0, -size * 0.2, size * 0.35, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+
+                    ctx.restore();
+                }
+            }
+
+            function drawGroundIndicator() {
+                // Subtle ground line glow
+                const gradient = ctx.createLinearGradient(0, groundY - 20, 0, groundY + 20);
+                gradient.addColorStop(0, 'rgba(255,255,255,0)');
+                gradient.addColorStop(0.4, 'rgba(255,255,255,0.04)');
+                gradient.addColorStop(0.6, 'rgba(255,255,255,0.06)');
+                gradient.addColorStop(1, 'rgba(255,255,255,0)');
+                ctx.fillStyle = gradient;
+                ctx.fillRect(0, groundY - 20, W, 40);
+
+                // Thin line
+                ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(0, groundY);
+                ctx.lineTo(W, groundY);
+                ctx.stroke();
+            }
+
+            function render() {
+                ctx.clearRect(0, 0, W, H);
+
+                // Subtle background dots for depth
+                ctx.fillStyle = 'rgba(255,255,255,0.015)';
+                const dotSpacing = 40;
+                for (let x = dotSpacing; x < W; x += dotSpacing) {
+                    for (let y = dotSpacing; y < H; y += dotSpacing) {
+                        ctx.beginPath();
+                        ctx.arc(x + Math.sin(y * 0.02 + frameCount * 0.01) * 6, y, 1, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                drawGroundIndicator();
+                drawParticles();
+                drawMainCursor();
+
+                // Update counter
+                counterEl.textContent = `cursors: ${particles.length}${settledCount > 0 ? ' · settled: ' + settledCount : ''}`;
+            }
+
+            // --- Main loop ---
+            let lastTime = performance.now();
+
+            function loop(timestamp) {
+                const dt = (timestamp - lastTime) / 1000;
+                lastTime = timestamp;
+                frameCount++;
+
+                update(dt);
+                render();
+
+                // Fade hint after some time
+                if (frameCount > 300 && !hintEl.classList.contains('fading') && !spigotOn) {
+                    hintEl.classList.add('fading');
+                }
+                if (spigotOn && !hintEl.classList.contains('fading')) {
+                    hintEl.classList.add('fading');
+                }
+
+                requestAnimationFrame(loop);
+            }
+
+            // --- Initialize ---
+            mouseX = W / 2;
+            mouseY = H / 2;
+            requestAnimationFrame(loop);
+
+            // --- Handle window losing focus ---
+            window.addEventListener('blur', () => {
+                spigotOn = false;
+                counterEl.classList.remove('active');
+            });
+
+            console.log('%c🖱️ Cursor Spigot ready! %cHold click/touch anywhere to spray cursors 💧',
+                'font-size:16px;', 'font-size:14px;');
+            console.log('%c🖱️ Cursor Spigot ready! %cHold click/touch anywhere to spray cursors 💧',
+                'font-size:16px;', 'font-size:14px;');
+            console.log(`%c   Cursor size: ${CURSOR_SIZE}×${CURSOR_SIZE}px | Max particles: ${MAX_PARTICLES}`,
+                'color:#888;');
+            console.log('%c   To use your own PNG, replace the sprite drawing in drawCursorSprite()',
+            'color:#888;');
+        })();
+    </script>
+</body>
+</html>
